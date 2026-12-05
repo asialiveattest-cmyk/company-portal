@@ -26,7 +26,7 @@
 .exchange-category.review-only{border-color:#f0d7d4}
 .exchange-category.review-only .exchange-category-icon{background:#fff0f0;color:#b24a4a}
 .exchange-blocked,.exchange-readonly{margin:12px 0 0;padding:10px;border-radius:8px;background:#fff7ed;color:#9a531c;font-size:11px;line-height:1.5}
-.exchange-workflow,.exchange-requests{scroll-margin-top:16px}
+.exchange-requests{scroll-margin-top:16px}
 .exchange-step-heading{display:flex;align-items:center;gap:11px;margin:20px 0 10px}
 .exchange-step-heading>span{display:inline-flex;align-items:center;justify-content:center;padding:5px 8px;border-radius:7px;background:#eaf1ff;color:#315fcb;font-size:10px;font-weight:700;white-space:nowrap}
 .exchange-step-heading h3{margin:0;font:700 14px Manrope,sans-serif}
@@ -146,3 +146,17 @@
 @media(max-width:1050px){.exchange-category-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:767px){.exchange-heading,.exchange-section-title{align-items:flex-start}.exchange-heading{flex-wrap:wrap}.exchange-heading h1{font-size:21px}.exchange-request-list{grid-template-columns:1fr}.deposit-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.exchange-admin-grid{grid-template-columns:1fr}.exchange-admin-settings{grid-template-columns:1fr}.exchange-admin-settings>label:first-child,.exchange-admin-settings>label:nth-child(4),.exchange-admin-settings>label:nth-child(5){grid-column:auto}.exchange-admin-request-summary{grid-template-columns:minmax(0,1fr) auto}.exchange-admin-request-summary>span:nth-child(2){grid-column:1}.exchange-admin-request-summary>.exchange-state{grid-column:2;grid-row:1/3}.exchange-admin-proof-grid,.exchange-admin-history{grid-template-columns:1fr}.exchange-admin-status{grid-template-columns:1fr}.exchange-admin-status>label:nth-child(2){align-self:auto}}
 @media(max-width:520px){.exchange-category-grid{grid-template-columns:1fr}.exchange-category{padding:15px}.deposit-address{align-items:flex-start;flex-direction:column}.deposit-address .secondary{width:100%;justify-content:center}.deposit-summary{grid-template-columns:1fr 1fr}.exchange-request-numbers{align-items:flex-start;flex-direction:column;gap:5px}.exchange-admin-request-summary{grid-template-columns:1fr}.exchange-admin-request-summary>.exchange-state{grid-column:1;grid-row:auto;justify-self:start}.exchange-bank-grid{grid-template-columns:1fr}.exchange-heading>.secondary{min-height:38px}}
+.exchange-admin-category input:not([type=checkbox]),.exchange-admin-new-category input:not([type=checkbox]){position:relative;z-index:1;pointer-events:auto;touch-action:manipulation;user-select:text;-webkit-user-select:text}
+.exchange-admin-category.archived{opacity:.82}
+.exchange-admin-new-category{padding:12px;border:1px solid #e8edf4;border-radius:10px}
+.exchange-category-audit{margin-top:12px;padding-top:10px;border-top:1px solid #e8edf4;color:#52617a;font-size:10px;line-height:1.5}
+.exchange-category-audit>b{display:block;margin-bottom:5px}
+.exchange-category-audit p{margin:5px 0}
+.exchange-category-audit small{display:block;color:#8290a5}
+.exchange-modal-backdrop{position:fixed;inset:0;z-index:1100;display:flex;align-items:flex-start;justify-content:center;overflow-y:auto;padding:24px 14px;background:#1118279c;overscroll-behavior:contain}
+.exchange-request-dialog{width:min(820px,100%);max-height:calc(100vh - 48px);overflow-y:auto;overscroll-behavior:contain}
+.exchange-request-dialog>.exchange-section-title{position:sticky;top:-1px;z-index:2;padding:8px 0;background:#fff}
+.dark .exchange-admin-new-category{border-color:#39475e}
+.dark .exchange-category-audit{border-color:#2c3a50;color:#aab7ca}
+.dark .exchange-request-dialog>.exchange-section-title{background:#1b2638}
+@media(max-width:767px){.exchange-modal-backdrop{padding:env(safe-area-inset-top,12px) 8px env(safe-area-inset-bottom,12px)}.exchange-request-dialog{max-height:calc(100vh - 24px);padding:14px}.exchange-admin-category input:not([type=checkbox]),.exchange-admin-new-category input:not([type=checkbox]){min-height:44px;font-size:16px}}

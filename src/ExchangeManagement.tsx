@@ -11,6 +11,8 @@ type Category = {
   reserved_funds_inr: number;
   enabled: boolean;
   review_only: boolean;
+  is_archived: boolean;
+  request_count: number | null;
 };
 type DepositSettings = {
   deposit_address: string | null;
@@ -42,13 +44,22 @@ type ExchangeRequest = {
 type History = { id: number; status_before: string | null; status_after: string; created_at: string };
 type AdminNote = { id: number; note: string; created_at: string };
 type Profile = { id: string; full_name: string | null };
-type CategoryDraft = { rate: string; funds: string };
+type CategoryDraft = { name: string; rate: string; funds: string; enabled: boolean; dirty: boolean };
+type CategoryAudit = {
+  id: number;
+  category_id: string;
+  action: 'insert' | 'update' | 'delete';
+  changed_by: string | null;
+  old_values: Record<string, unknown> | null;
+  new_values: Record<string, unknown> | null;
+  created_at: string;
+};
 
 const nextStatuses: Record<string, string[]> = {
   proof_submitted: ['deposit_verification_pending', 'rejected'],
   deposit_verification_pending: ['deposit_verified', 'rejected'],
-  deposit_verified: ['payout_processing', 'rejected'],
-  payout_processing: ['payout_sent', 'rejected'],
+  deposit_verified: ['payout_processing'],
+  payout_processing: ['payout_sent'],
 };
 const statusNames: Record<string, string> = {
   awaiting_deposit: 'Awaiting Deposit',
@@ -68,6 +79,8 @@ const usdt = (value: number) => `${value.toLocaleString('en-US', { maximumFracti
 export default function ExchangeManagement({ userId }: { userId: string }) {
   const [categories, setCategories] = useState<Category[]>([]);
   const [categoryDrafts, setCategoryDrafts] = useState<Record<string, CategoryDraft>>({});
+  const [categoryAudit, setCategoryAudit] = useState<CategoryAudit[]>([]);
+  const [newCategory, setNewCategory] = useState({ name: '', rate: '', funds: '', enabled: false });
   const [settings, setSettings] = useState<DepositSettings | null>(null);
   const [adminQrUrl, setAdminQrUrl] = useState('');
   const [address, setAddress] = useState('');
@@ -126,13 +139,30 @@ export default function ExchangeManagement({ userId }: { userId: string }) {
     ]);
     if (categoryResult.error) setError(categoryResult.error.message);
     else {
-      const rows = (categoryResult.data || []) as Category[];
+      const rawRows = categoryResult.data || [];
+      const rows = await Promise.all(rawRows.map(async (category) => {
+        const { count, error: countError } = await supabase.from('exchange_requests')
+          .select('id', { count: 'exact', head: true }).eq('category_id', category.id);
+        if (countError) setError(countError.message);
+        return { ...category, request_count: countError ? null : count ?? 0 } as Category;
+      }));
       setCategories(rows);
-      setCategoryDrafts(Object.fromEntries(rows.map((category) => [category.id, {
-        rate: String(category.usdt_inr_rate),
-        funds: String(category.available_funds_inr),
-      }])));
+      setCategoryDrafts((current) => Object.fromEntries(rows.map((category) => {
+        const draft = current[category.id];
+        return [category.id, draft?.dirty ? draft : {
+          name: category.name,
+          rate: String(category.usdt_inr_rate),
+          funds: String(category.available_funds_inr),
+          enabled: category.enabled,
+          dirty: false,
+        }];
+      })));
     }
+    const { data: auditRows, error: auditError } = await supabase.from('exchange_category_audit')
+      .select('id,category_id,action,changed_by,old_values,new_values,created_at')
+      .order('created_at', { ascending: false }).limit(50);
+    if (auditError) setError(auditError.message);
+    else setCategoryAudit((auditRows || []) as CategoryAudit[]);
     if (settingsResult.error) {
       setError(settingsResult.error.message);
       return;
@@ -217,38 +247,167 @@ export default function ExchangeManagement({ userId }: { userId: string }) {
 
   async function saveCategory(event: FormEvent<HTMLFormElement>, category: Category) {
     event.preventDefault();
+    const name = categoryDrafts[category.id]?.name ?? category.name;
     const rate = categoryDrafts[category.id]?.rate ?? String(category.usdt_inr_rate);
     const funds = categoryDrafts[category.id]?.funds ?? String(category.available_funds_inr);
-    if (!/^\d{1,12}(?:\.\d{1,6})?$/.test(rate) || !/^\d{1,16}(?:\.\d{1,2})?$/.test(funds)) {
-      setError('Enter a non-negative rate (up to 6 decimals) and available funds (up to 2 decimals).');
+    const enabled = categoryDrafts[category.id]?.enabled ?? category.enabled;
+    if (name.trim().length < 2 || name.trim().length > 80
+      || !/^\d{1,12}(?:\.\d{1,6})?$/.test(rate) || !/^\d{1,16}(?:\.\d{1,2})?$/.test(funds)) {
+      setError('Enter a category name (2–80 characters), non-negative rate (up to 6 decimals), and funds (up to 2 decimals).');
       return;
     }
     setBusy(`category-${category.id}`);
     setError('');
     setSuccess('');
     const { data: savedCategory, error: saveError } = await supabase.from('exchange_categories').update({
+      name: name.trim(),
       usdt_inr_rate: rate,
       available_funds_inr: funds,
-      enabled: category.enabled,
+      enabled,
       updated_by: userId,
       updated_at: new Date().toISOString(),
     }).eq('id', category.id)
-      .select('id,usdt_inr_rate,available_funds_inr,enabled')
+      .select('id,name,usdt_inr_rate,available_funds_inr,enabled')
       .single();
-    setBusy('');
     if (saveError) {
+      setBusy('');
       setError(`Could not save ${category.name}: ${saveError.message}`);
       return;
     }
     if (!savedCategory) {
+      setBusy('');
       setError(`Could not save ${category.name}: Supabase returned no updated category row.`);
       return;
     }
+    setCategoryDrafts((current) => ({
+      ...current,
+      [category.id]: {
+        name: savedCategory.name,
+        rate: String(savedCategory.usdt_inr_rate),
+        funds: String(savedCategory.available_funds_inr),
+        enabled: savedCategory.enabled,
+        dirty: false,
+      },
+    }));
     await loadConfig();
+    setBusy('');
     setSuccess(
-      `${category.name} saved: rate ${rateRupees(Number(savedCategory.usdt_inr_rate))} per USDT; `
+      `${savedCategory.name} saved: rate ${rateRupees(Number(savedCategory.usdt_inr_rate))} per USDT; `
       + `available funds ${rupees(Number(savedCategory.available_funds_inr))}.`,
     );
+  }
+
+  function updateCategoryDraft(category: Category, field: 'name' | 'rate' | 'funds', value: string) {
+    setCategoryDrafts((current) => ({
+      ...current,
+      [category.id]: {
+        ...current[category.id],
+        name: current[category.id]?.name ?? category.name,
+        rate: current[category.id]?.rate ?? String(category.usdt_inr_rate),
+        funds: current[category.id]?.funds ?? String(category.available_funds_inr),
+        enabled: current[category.id]?.enabled ?? category.enabled,
+        [field]: value,
+        dirty: true,
+      },
+    }));
+  }
+
+  function updateCategoryEnabled(category: Category, enabled: boolean) {
+    setCategoryDrafts((current) => ({
+      ...current,
+      [category.id]: {
+        ...current[category.id],
+        name: current[category.id]?.name ?? category.name,
+        rate: current[category.id]?.rate ?? String(category.usdt_inr_rate),
+        funds: current[category.id]?.funds ?? String(category.available_funds_inr),
+        enabled,
+        dirty: true,
+      },
+    }));
+  }
+
+  async function addCategory(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const name = newCategory.name.trim();
+    const rate = newCategory.rate.trim();
+    const funds = newCategory.funds.trim();
+    if (name.length < 2 || name.length > 80 || !/^\d{1,12}(?:\.\d{1,6})?$/.test(rate)
+      || !/^\d{1,16}(?:\.\d{1,2})?$/.test(funds)) {
+      setError('Enter a category name (2–80 characters), non-negative rate (up to 6 decimals), and funds (up to 2 decimals).');
+      return;
+    }
+    const id = name.toLowerCase().trim().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 64);
+    if (!/^[a-z0-9][a-z0-9_-]{1,63}$/.test(id)) {
+      setError('The category name must produce an ID containing at least two letters or numbers.');
+      return;
+    }
+    setBusy('add-category');
+    setError('');
+    setSuccess('');
+    const { data, error: addError } = await supabase.from('exchange_categories').insert({
+      id,
+      name,
+      usdt_inr_rate: rate,
+      available_funds_inr: funds,
+      enabled: newCategory.enabled,
+      review_only: false,
+      updated_by: userId,
+    }).select('id').single();
+    if (addError) {
+      setBusy('');
+      setError(`Could not add fund type: ${addError.message}`);
+      return;
+    }
+    if (!data) {
+      setBusy('');
+      setError('Could not add fund type: Supabase returned no inserted category row.');
+      return;
+    }
+    setNewCategory({ name: '', rate: '', funds: '', enabled: false });
+    await loadConfig();
+    setBusy('');
+    setSuccess(`${name} fund type added.`);
+  }
+
+  async function setCategoryArchived(category: Category, isArchived: boolean) {
+    setBusy(`archive-${category.id}`);
+    setError('');
+    setSuccess('');
+    const { data, error: archiveError } = await supabase.from('exchange_categories').update({
+      is_archived: isArchived,
+      enabled: isArchived ? false : category.enabled,
+      updated_by: userId,
+      updated_at: new Date().toISOString(),
+    }).eq('id', category.id).select('id,is_archived').single();
+    if (archiveError) {
+      setBusy('');
+      setError(`Could not ${isArchived ? 'archive' : 'restore'} ${category.name}: ${archiveError.message}`);
+      return;
+    }
+    if (!data) {
+      setBusy('');
+      setError(`Could not ${isArchived ? 'archive' : 'restore'} ${category.name}: Supabase returned no updated category row.`);
+      return;
+    }
+    await loadConfig();
+    setBusy('');
+    setSuccess(`${category.name} ${isArchived ? 'archived' : 'restored'}.`);
+  }
+
+  async function deleteCategory(category: Category) {
+    if (category.request_count !== 0 || category.id === 'scam') return;
+    setBusy(`delete-${category.id}`);
+    setError('');
+    setSuccess('');
+    const { error: deleteError } = await supabase.rpc('delete_exchange_category', { p_category_id: category.id });
+    if (deleteError) {
+      setBusy('');
+      setError(`Could not permanently delete ${category.name}: ${deleteError.message}`);
+      return;
+    }
+    await loadConfig();
+    setBusy('');
+    setSuccess(`${category.name} permanently deleted.`);
   }
 
   async function saveDepositSettings(event: FormEvent<HTMLFormElement>) {
@@ -344,17 +503,55 @@ export default function ExchangeManagement({ userId }: { userId: string }) {
       {success && <div className="exchange-notice success" role="status">{success}<button onClick={() => setSuccess('')} aria-label="Dismiss message">×</button></div>}
       {loading ? <div className="panel exchange-loading">Loading exchange management…</div> : <>
         <section className="panel exchange-admin-categories">
-          <div className="exchange-section-title"><div><h2>Category configuration</h2><p>Available funds are the configured total; reserved request amounts are subtracted on the user page.</p></div></div>
+          <div className="exchange-section-title"><div><h2>Manage Fund Types</h2><p>Create, edit, enable, disable, archive or restore fund types. Permanent deletion is available only when there are no exchange requests.</p></div></div>
+          <form className="exchange-admin-settings exchange-admin-new-category" onSubmit={(event) => void addCategory(event)}>
+            <label>Display name<input value={newCategory.name} onChange={(event) => setNewCategory((current) => ({ ...current, name: event.target.value }))} maxLength={80} required /></label>
+            <label>USDT → INR rate<input type="text" inputMode="decimal" value={newCategory.rate} onChange={(event) => setNewCategory((current) => ({ ...current, rate: event.target.value }))} required /></label>
+            <label>Initial available funds (INR)<input type="text" inputMode="decimal" value={newCategory.funds} onChange={(event) => setNewCategory((current) => ({ ...current, funds: event.target.value }))} required /></label>
+            <label className="exchange-toggle"><input type="checkbox" checked={newCategory.enabled} onChange={(event) => setNewCategory((current) => ({ ...current, enabled: event.target.checked }))} /> Enabled</label>
+            <button className="primary" type="submit" disabled={busy !== ''}>{busy === 'add-category' ? 'Adding…' : 'Add fund type'}</button>
+          </form>
           <div className="exchange-admin-grid">
-            {categories.map((category) => <form className="exchange-admin-category" key={category.id} onSubmit={(event) => void saveCategory(event, category)}>
-              <div className="exchange-category-top"><h3>{category.name}</h3>{category.review_only && <span className="admin-label">Review only</span>}</div>
-              <label>USDT → INR rate<input type="text" inputMode="decimal" value={categoryDrafts[category.id]?.rate ?? category.usdt_inr_rate} onChange={(event) => setCategoryDrafts((current) => ({ ...current, [category.id]: { ...current[category.id], rate: event.target.value, funds: current[category.id]?.funds ?? String(category.available_funds_inr) } }))} required /></label>
-              <label>Available funds (INR)<input type="text" inputMode="decimal" value={categoryDrafts[category.id]?.funds ?? category.available_funds_inr} onChange={(event) => setCategoryDrafts((current) => ({ ...current, [category.id]: { ...current[category.id], rate: current[category.id]?.rate ?? String(category.usdt_inr_rate), funds: event.target.value } }))} required /></label>
-              <p className="exchange-reserved">Reserved: {rupees(Number(category.reserved_funds_inr))} · Requestable: {rupees(Math.max(0, Number(category.available_funds_inr) - Number(category.reserved_funds_inr)))}</p>
-              <label className="exchange-toggle"><input type="checkbox" checked={category.enabled} onChange={(event) => setCategories((current) => current.map((item) => item.id === category.id ? { ...item, enabled: event.target.checked } : item))} /> Enabled</label>
-              {category.id === 'scam' && <p className="exchange-safety-note">The Scam category remains blocked by the database even if enabled here; status controls review visibility only.</p>}
-              <button className="primary" type="submit" disabled={busy !== ''}>{busy === `category-${category.id}` ? 'Saving…' : <><Save size={15} /> Save category</>}</button>
-            </form>)}
+            {categories.map((category) => {
+              const draft = categoryDrafts[category.id];
+              const categoryChanges = categoryAudit.filter((item) => item.category_id === category.id).slice(0, 3);
+              return <form className={`exchange-admin-category${category.is_archived ? ' archived' : ''}`} key={category.id} onSubmit={(event) => void saveCategory(event, category)}>
+                <div className="exchange-category-top">
+                  <h3>{draft?.name ?? category.name}</h3>
+                  {category.is_archived && <span className="admin-label">Archived</span>}
+                  {category.review_only && <span className="admin-label">Review only</span>}
+                </div>
+                <label>Display name<input value={draft?.name ?? category.name} readOnly={category.id === 'scam'} onChange={(event) => updateCategoryDraft(category, 'name', event.target.value)} maxLength={80} required /></label>
+                <label>USDT → INR rate<input type="text" inputMode="decimal" value={draft?.rate ?? String(category.usdt_inr_rate)} onChange={(event) => updateCategoryDraft(category, 'rate', event.target.value)} required /></label>
+                <label>Available funds (INR)<input type="text" inputMode="decimal" value={draft?.funds ?? String(category.available_funds_inr)} onChange={(event) => updateCategoryDraft(category, 'funds', event.target.value)} required /></label>
+                <p className="exchange-reserved">Reserved: {rupees(Number(category.reserved_funds_inr))} · Requestable: {rupees(Math.max(0, Number(category.available_funds_inr) - Number(category.reserved_funds_inr)))}</p>
+                <label className="exchange-toggle"><input type="checkbox" checked={draft?.enabled ?? category.enabled} disabled={category.is_archived || busy !== ''} onChange={(event) => updateCategoryEnabled(category, event.target.checked)} /> Enabled</label>
+                {category.id === 'scam' && <p className="exchange-safety-note">The Scam category is permanently blocked from exchange requests and remains available for review.</p>}
+                <div className="exchange-inline-actions">
+                  <button className="primary" type="submit" disabled={busy !== ''}>{busy === `category-${category.id}` ? 'Saving…' : <><Save size={15} /> Save Changes</>}</button>
+                  {category.is_archived
+                    ? <button className="secondary" type="button" disabled={busy !== ''} onClick={() => void setCategoryArchived(category, false)}>Restore</button>
+                    : <button className="secondary" type="button" disabled={busy !== '' || category.id === 'scam'} onClick={() => void setCategoryArchived(category, true)}>Archive</button>}
+                  {category.id !== 'scam' && category.request_count === 0 && <button className="text-button danger-text" type="button" disabled={busy !== ''} onClick={() => void deleteCategory(category)}>{busy === `delete-${category.id}` ? 'Deleting…' : 'Delete permanently'}</button>}
+                </div>
+                {categoryChanges.length > 0 && <div className="exchange-category-audit">
+                  <b>Recent settings audit</b>
+                  {categoryChanges.map((item) => {
+                    const beforeFunds = item.old_values?.available_funds_inr;
+                    const afterFunds = item.new_values?.available_funds_inr;
+                    const beforeRate = item.old_values?.usdt_inr_rate;
+                    const afterRate = item.new_values?.usdt_inr_rate;
+                    return <p key={item.id}>
+                      {beforeFunds !== afterFunds && `Funds: ${rupees(Number(beforeFunds ?? 0))} → ${rupees(Number(afterFunds ?? 0))}`}
+                      {beforeFunds !== afterFunds && beforeRate !== afterRate ? ' · ' : ''}
+                      {beforeRate !== afterRate && `Rate: ${rateRupees(Number(beforeRate ?? 0))} → ${rateRupees(Number(afterRate ?? 0))}`}
+                      {beforeFunds === afterFunds && beforeRate === afterRate && `Category ${item.action}`}
+                      <small>{new Date(item.created_at).toLocaleString()} · {item.changed_by ? `by ${item.changed_by.slice(0, 8)}` : 'system'}</small>
+                    </p>;
+                  })}
+                </div>}
+              </form>;
+            })}
           </div>
         </section>
 
@@ -379,7 +576,7 @@ export default function ExchangeManagement({ userId }: { userId: string }) {
           {!requests.length ? <p className="empty">No exchange requests.</p> : <div className="exchange-admin-request-list">
             {requests.map((request) => <article className={`exchange-admin-request${selectedId === request.id ? ' current' : ''}`} key={request.id}>
               <button type="button" className="exchange-admin-request-summary" onClick={() => setSelectedId(request.id)}>
-                <span><b>#{request.id.slice(0, 8)} · {owners[request.user_id] || 'Loading user…'}</b><small>{new Date(request.created_at).toLocaleString()} · {request.category_id.replace('_', ' ')}</small></span>
+                <span><b>#{request.id.slice(0, 8)} · {owners[request.user_id] || 'Loading user…'}</b><small>{new Date(request.created_at).toLocaleString()} · {categories.find((category) => category.id === request.category_id)?.name || request.category_id}</small></span>
                 <span><b>{usdt(Number(request.usdt_amount))}</b><small>{rupees(Number(request.inr_amount))} · Rate {rateRupees(Number(request.rate_snapshot))}</small></span>
                 <span className={`exchange-state status-${request.status}`}>{statusNames[request.status] || request.status}</span>
               </button>

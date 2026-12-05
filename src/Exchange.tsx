@@ -52,7 +52,6 @@ type ExchangeRequest = {
   proof_submitted_at: string | null;
   created_at: string;
 };
-const categoryOrder = ['cdm_deposit', 'gaming', 'stock', 'scam'];
 const statusNames: Record<string, string> = {
   awaiting_deposit: 'Awaiting Deposit',
   proof_submitted: 'Proof Submitted',
@@ -79,6 +78,7 @@ export default function Exchange({ userId, role }: { userId: string; role: Role 
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [busy, setBusy] = useState(false);
+  const [workflowOpen, setWorkflowOpen] = useState(false);
   const [selectedCategoryId, setSelectedCategoryId] = useState('');
   const [activeRequestId, setActiveRequestId] = useState('');
   const [amount, setAmount] = useState('');
@@ -112,9 +112,7 @@ export default function Exchange({ userId, role }: { userId: string; role: Role 
         .maybeSingle(),
     ]);
     if (categoryResult.error) setError(categoryResult.error.message);
-    else setCategories(((categoryResult.data || []) as Category[]).sort(
-      (left, right) => categoryOrder.indexOf(left.id) - categoryOrder.indexOf(right.id),
-    ));
+    else setCategories((categoryResult.data || []) as Category[]);
     if (settingsResult.error) setError(settingsResult.error.message);
     else setSettings(settingsResult.data as DepositSettings | null);
   }, []);
@@ -430,18 +428,23 @@ export default function Exchange({ userId, role }: { userId: string; role: Role 
                     setActiveRequestId('');
                     setAmount('');
                     setError('');
-                    document.getElementById('exchange-workflow')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    setWorkflowOpen(true);
                   }}>{canExchange ? 'Exchange' : role === 'employee' ? 'Read only' : 'Exchange'}</button>}
               </article>;
             })}
           </div>
         </section>
 
-        <section className="panel exchange-workflow" id="exchange-workflow">
-          <div className="exchange-section-title"><div><h2>Exchange workflow</h2><p>Every request uses the rate and available-fund configuration confirmed by the server.</p></div></div>
-          {!canExchange && <p className="exchange-readonly">Exchange requests are available to regular users only. This account can view the shared rates and activity.</p>}
+        {workflowOpen && <div className="exchange-modal-backdrop" role="presentation" onKeyDown={(event) => {
+          if (event.key === 'Escape') setWorkflowOpen(false);
+        }} onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setWorkflowOpen(false);
+        }}>
+        <section className="panel exchange-request-dialog" role="dialog" aria-modal="true" aria-labelledby="exchange-dialog-title">
+          <div className="exchange-section-title"><div><h2 id="exchange-dialog-title">Exchange request</h2><p>Every request uses the rate and available-fund configuration confirmed by the server.</p></div><button className="text-button" type="button" onClick={() => setWorkflowOpen(false)}>Close</button></div>
+          {!canExchange && <p className="exchange-readonly">Exchange requests are available to regular users only. This account can view shared rates.</p>}
           {selectedCategory && canExchange && !activeRequest && <div className="exchange-form">
-            <div className="exchange-step-heading"><span>Step A</span><h3>{selectedCategory.name}</h3><button className="text-button" type="button" onClick={() => setSelectedCategoryId('')}>Change category</button></div>
+            <div className="exchange-step-heading"><span>Step A</span><h3>{selectedCategory.name}</h3><button className="text-button" type="button" onClick={() => { setSelectedCategoryId(''); setWorkflowOpen(false); }}>Change category</button></div>
             <p className="exchange-rate-note">Current rate: <b>1 USDT = {rateRupees(Number(selectedCategory.usdt_inr_rate))}</b> · Available: <b>{rupees(Math.max(0, Number(selectedCategory.available_funds_inr) - Number(selectedCategory.reserved_funds_inr)))}</b></p>
 
             <div className="exchange-step-heading"><span>Step B</span><h3>Choose or add a payment method</h3></div>
@@ -536,6 +539,7 @@ export default function Exchange({ userId, role }: { userId: string; role: Role 
           </div>}
           {selectedCategory && !activeRequest && !canExchange && <p className="exchange-readonly">This role cannot create exchange requests.</p>}
         </section>
+        </div>}
 
         <section className="panel exchange-requests">
           <div className="exchange-section-title"><div><h2>My Exchange Requests</h2><p>Your requests and their verification / payout states.</p></div></div>
@@ -551,7 +555,7 @@ export default function Exchange({ userId, role }: { userId: string; role: Role 
                 {!['completed', 'rejected', 'cancelled'].includes(request.status) && <button type="button" className="secondary" onClick={() => {
                   setSelectedCategoryId(request.category_id);
                   setActiveRequestId(request.id);
-                  document.getElementById('exchange-workflow')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  setWorkflowOpen(true);
                 }}>{request.status === 'awaiting_deposit' ? 'Continue' : 'View request'}</button>}
                 {request.status === 'payout_sent' && canExchange && <button type="button" className="primary" disabled={busy} onClick={() => void acknowledgePayout(request)}><Check size={15} /> I have received INR</button>}
                 {request.status === 'payout_sent' && <p className="exchange-safety-note">Confirm only after you have actually received the INR payout.</p>}
