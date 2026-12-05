@@ -1,6 +1,6 @@
 import {lazy,Suspense,useEffect,useState,type FormEvent,type MouseEvent} from 'react';
 import {supabase} from './supabase';
-import {LayoutDashboard,Users,FileText,Wallet,ArrowDownToLine,ArrowUpFromLine,Settings,LogOut,PlusCircle,RefreshCw,Sun,Moon,Menu,Building2,MessageCircle,Smartphone,Bell} from 'lucide-react';
+import {LayoutDashboard,Users,FileText,Wallet,ArrowDownToLine,ArrowUpFromLine,Settings,LogOut,PlusCircle,RefreshCw,Sun,Moon,Menu,Building2,MessageCircle,Smartphone,Bell,ArrowLeftRight,ClipboardList} from 'lucide-react';
 import UserManagement from './UserManagement';
 import Deposits from './Deposits';
 import CompanySettings from './CompanySettings';
@@ -11,6 +11,8 @@ const PaymentMethods=lazy(()=>import('./PaymentMethods'));
 const WithdrawalRequests=lazy(()=>import('./WithdrawalRequests'));
 const TestOtp=lazy(()=>import('./TestOtp'));
 const RunningAccounts=lazy(()=>import('./RunningAccounts'));
+const Exchange=lazy(()=>import('./Exchange'));
+const ExchangeManagement=lazy(()=>import('./ExchangeManagement'));
 
 type Profile={id:string;full_name:string|null;role:'user'|'employee'|'super_admin';approval_status:'pending'|'active'|'suspended'|'rejected'};
 type AccountSubmissionStatus='waiting_for_approval'|'under_review'|'approved'|'rejected'|'running'|'suspended'|'completed';
@@ -23,8 +25,8 @@ const accountSubmissionStatuses: {value:AccountSubmissionStatus;label:string}[]=
  {value:'suspended',label:'Suspended'},
  {value:'completed',label:'Completed'},
 ];
-const nav=[['Overview',LayoutDashboard],['Submitted Accounts',FileText],['Running Accounts',Building2],['Payment Methods',Wallet],['Deposits',ArrowDownToLine],['Withdrawals',ArrowUpFromLine],['TEST OTP',Smartphone],['Inbox',MessageCircle],['Push Notifications',Bell],['User Management',Users],['Company Settings',Settings]] as const;
-const userPortalPages=['Overview','Submit Account','Submitted Accounts','Running Accounts','Payment Methods','Deposits','Withdrawals','TEST OTP','Inbox'];
+const nav=[['Overview',LayoutDashboard],['Exchange',ArrowLeftRight],['Exchange Management',ClipboardList],['Submitted Accounts',FileText],['Running Accounts',Building2],['Payment Methods',Wallet],['Deposits',ArrowDownToLine],['Withdrawals',ArrowUpFromLine],['TEST OTP',Smartphone],['Inbox',MessageCircle],['Push Notifications',Bell],['User Management',Users],['Company Settings',Settings]] as const;
+const userPortalPages=['Overview','Exchange','Submit Account','Submitted Accounts','Running Accounts','Payment Methods','Deposits','Withdrawals','TEST OTP','Inbox'];
 function getInitialPortalPage(){
  const requested=new URLSearchParams(window.location.search).get('page');
  return requested&&userPortalPages.includes(requested)?requested:'Overview';
@@ -75,7 +77,7 @@ export default function App(){
  if(!profile)return <main className="center"><div className="loader"/>Loading your profile…</main>;
  if(profile.approval_status!=='active')return <main className="center"><section className="status-card"><div className="status-symbol">{profile.approval_status==='pending'?'◷':'!'}</div><h1>{profile.approval_status==='pending'?'Waiting for approval':profile.approval_status==='suspended'?'Account suspended':'Registration rejected'}</h1><p className="muted">{profile.approval_status==='pending'?'Your registration has been received. An employee must approve your account before you can access the portal.':'Please contact the company administrator for assistance.'}</p><button className="secondary" onClick={signout}>Sign out</button></section></main>;
  const isStaff=profile.role==='employee'||profile.role==='super_admin';
- const visibleNav=nav.filter(([n])=>n==='Inbox'?profile.role==='user'||profile.role==='super_admin':n==='TEST OTP'?profile.role==='user'||profile.role==='super_admin':n==='Push Notifications'?profile.role==='super_admin':isStaff||!['User Management','Company Settings'].includes(n));
+ const visibleNav=nav.filter(([n])=>n==='Exchange Management'?profile.role==='super_admin':n==='Inbox'?profile.role==='user'||profile.role==='super_admin':n==='TEST OTP'?profile.role==='user'||profile.role==='super_admin':n==='Push Notifications'?profile.role==='super_admin':n==='Exchange'?true:isStaff||!['User Management','Company Settings'].includes(n));
  return <div className={dark?'app dark':'app'}>
   {mobileNavOpen&&<button className="mobile-nav-backdrop" aria-label="Close navigation menu" onClick={()=>setMobileNavOpen(false)}/>}
   <aside className={`sidebar${mobileNavOpen?' mobile-open':''}`}>
@@ -90,6 +92,8 @@ export default function App(){
  {page==='Submit Account'&&<SubmitAccount onDone={handleAccountSubmissionComplete}/>}
  {page==='Submitted Accounts'&&<div className="panel"><h3>Submitted account information</h3><p className="muted">Your submitted records and their current status.</p>{accountStatusError&&<div className="notice" role="alert">{accountStatusError}</div>}<div className="table-wrap"><table><thead><tr><th>Bank</th><th>Account type</th><th>IFSC</th><th>Account number</th><th>Status</th><th>Employee notes</th></tr></thead><tbody>{accounts.map(a=><tr key={a.id}><td>{a.bank_name||'—'}</td><td>{a.account_type||'—'}</td><td>{a.ifsc_code||'—'}</td><td>{a.account_number||'—'}</td><td>{isStaff?<label className="submission-status-control"><span className="badge">{accountSubmissionStatuses.find(status=>status.value===a.status)?.label||a.status}</span><select aria-label={`Update status for ${a.bank_name||'account submission'}`} className="submission-status-select" value={a.status} disabled={accountStatusBusyId===a.id} onChange={event=>{const selected=accountSubmissionStatuses.find(status=>status.value===event.currentTarget.value);if(selected)void updateAccountStatus(a.id,selected.value)}}>{accountSubmissionStatuses.map(status=><option key={status.value} value={status.value}>{status.label}</option>)}</select>{accountStatusBusyId===a.id&&<small>Saving…</small>}</label>:<span className="badge">{accountSubmissionStatuses.find(status=>status.value===a.status)?.label||a.status}</span>}</td><td>{a.employee_notes||'—'}</td></tr>)}</tbody></table>{!accounts.length&&<p className="empty">No submitted accounts yet.</p>}</div></div>}
  {page==='Running Accounts'&&<Suspense fallback={<div className="center"><div className="loader"/>Loading running accounts…</div>}><RunningAccounts userId={profile.id} role={profile.role}/></Suspense>}
+ {page==='Exchange'&&<Suspense fallback={<div className="center"><div className="loader"/>Loading exchange…</div>}><Exchange userId={profile.id} role={profile.role}/></Suspense>}
+ {page==='Exchange Management'&&profile.role==='super_admin'&&<Suspense fallback={<div className="center"><div className="loader"/>Loading exchange management…</div>}><ExchangeManagement userId={profile.id}/></Suspense>}
  {page==='User Management'&&isStaff&&<UserManagement isSuperAdmin={profile.role==='super_admin'}/>}
  {page==='Push Notifications'&&profile.role==='super_admin'&&<PushNotificationsAdmin/>}
  {page==='Deposits'&&<Deposits userId={profile.id} isSuperAdmin={profile.role==='super_admin'} isStaff={isStaff}/>}
