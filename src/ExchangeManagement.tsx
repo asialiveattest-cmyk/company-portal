@@ -226,20 +226,29 @@ export default function ExchangeManagement({ userId }: { userId: string }) {
     setBusy(`category-${category.id}`);
     setError('');
     setSuccess('');
-    const { error: saveError } = await supabase.from('exchange_categories').update({
+    const { data: savedCategory, error: saveError } = await supabase.from('exchange_categories').update({
       usdt_inr_rate: rate,
       available_funds_inr: funds,
       enabled: category.enabled,
       updated_by: userId,
       updated_at: new Date().toISOString(),
-    }).eq('id', category.id);
+    }).eq('id', category.id)
+      .select('id,usdt_inr_rate,available_funds_inr,enabled')
+      .single();
     setBusy('');
     if (saveError) {
       setError(`Could not save ${category.name}: ${saveError.message}`);
       return;
     }
-    setSuccess(`${category.name} settings saved.`);
+    if (!savedCategory) {
+      setError(`Could not save ${category.name}: Supabase returned no updated category row.`);
+      return;
+    }
     await loadConfig();
+    setSuccess(
+      `${category.name} saved: rate ${rateRupees(Number(savedCategory.usdt_inr_rate))} per USDT; `
+      + `available funds ${rupees(Number(savedCategory.available_funds_inr))}.`,
+    );
   }
 
   async function saveDepositSettings(event: FormEvent<HTMLFormElement>) {
