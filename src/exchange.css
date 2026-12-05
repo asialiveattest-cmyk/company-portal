@@ -160,3 +160,23 @@
 .dark .exchange-category-audit{border-color:#2c3a50;color:#aab7ca}
 .dark .exchange-request-dialog>.exchange-section-title{background:#1b2638}
 @media(max-width:767px){.exchange-modal-backdrop{padding:env(safe-area-inset-top,12px) 8px env(safe-area-inset-bottom,12px)}.exchange-request-dialog{max-height:calc(100vh - 24px);padding:14px}.exchange-admin-category input:not([type=checkbox]),.exchange-admin-new-category input:not([type=checkbox]){min-height:44px;font-size:16px}}
+.proof-upload-form{display:grid;gap:12px;margin-top:12px}
+.proof-file-picker{display:grid;gap:9px;color:#48556b;font-size:11px;font-weight:600}
+.proof-file-picker>span{display:flex;align-items:center;gap:8px;color:#3459a6}
+.proof-file-picker input[type=file]{display:block;width:100%;min-height:48px;padding:8px;border:1px solid #dfe5ee;border-radius:8px;background:#fff;color:#48556b;font:12px 'DM Sans',sans-serif;cursor:pointer;touch-action:manipulation}
+.proof-file-picker input[type=file]::file-selector-button{min-height:32px;margin-right:10px;padding:6px 10px;border:0;border-radius:6px;background:#edf2fb;color:#3459a6;font:600 11px 'DM Sans',sans-serif;cursor:pointer}
+.proof-selected-file{display:flex;align-items:center;gap:11px;min-width:0;padding:10px;border:1px solid #e8edf4;border-radius:9px;background:#f8faff}
+.proof-selected-file img{width:64px;height:64px;flex:0 0 64px;object-fit:cover;border-radius:6px;background:#e8edf4}
+.proof-selected-file>div{min-width:0;flex:1}
+.proof-selected-file b,.proof-selected-file small{display:block;overflow:hidden;text-overflow:ellipsis}
+.proof-selected-file b{font-size:11px;overflow-wrap:anywhere}
+.proof-selected-file small{margin-top:4px;color:#8290a5;font-size:10px}
+.proof-upload-progress{display:grid;gap:7px;color:#52617a;font-size:11px}
+.proof-upload-progress>div{display:flex;justify-content:space-between;gap:10px}
+.proof-upload-progress progress{width:100%;height:8px;accent-color:#315fcb}
+.proof-upload-submit{width:100%;min-height:46px;justify-content:center}
+.dark .proof-file-picker input[type=file]{border-color:#39475e;background:#172235;color:#e7edf8}
+.dark .proof-file-picker input[type=file]::file-selector-button{background:#2a3a55;color:#dbe7ff}
+.dark .proof-selected-file{border-color:#39475e;background:#172235}
+.dark .proof-selected-file b,.dark .proof-upload-progress{color:#e7edf8}
+@media(max-width:520px){.proof-file-picker input[type=file]{min-height:52px;font-size:14px}.proof-file-picker input[type=file]::file-selector-button{min-height:36px;font-size:12px}.proof-selected-file img{width:56px;height:56px;flex-basis:56px}}

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ArrowLeftRight, Check, Clock3, Copy, ExternalLink, ImagePlus, RefreshCw, ShieldAlert, Trash2, Upload, Wallet } from 'lucide-react';
+import { Upload as TusUpload } from 'tus-js-client';
 import { supabase } from './supabase';
 import './exchange.css';
 
@@ -89,8 +90,14 @@ export default function Exchange({ userId, role }: { userId: string; role: Role 
   const [editingMethod, setEditingMethod] = useState<PaymentMethod | null>(null);
   const [bankDetails, setBankDetails] = useState({ bank_name: '', account_holder_name: '', ifsc_code: '', account_number: '' });
   const [proofFile, setProofFile] = useState<File | null>(null);
+  const [proofPreview, setProofPreview] = useState('');
+  const [proofUploadProgress, setProofUploadProgress] = useState<number | null>(null);
+  const [proofUploadStage, setProofUploadStage] = useState('');
+  const [proofSubmissionBusy, setProofSubmissionBusy] = useState(false);
   const [depositQrUrl, setDepositQrUrl] = useState('');
   const [remainingSeconds, setRemainingSeconds] = useState(20 * 60);
+  const proofUploadLock = useRef(false);
+  const proofFileInput = useRef<HTMLInputElement>(null);
 
   const selectedCategory = categories.find((category) => category.id === selectedCategoryId);
   const activeRequest = requests.find((request) => request.id === activeRequestId
@@ -192,6 +199,16 @@ export default function Exchange({ userId, role }: { userId: string; role: Role 
     });
     return () => { active = false; };
   }, [settings?.deposit_qr_path]);
+
+  useEffect(() => {
+    if (!proofFile) {
+      setProofPreview('');
+      return;
+    }
+    const previewUrl = URL.createObjectURL(proofFile);
+    setProofPreview(previewUrl);
+    return () => URL.revokeObjectURL(previewUrl);
+  }, [proofFile]);
 
   useEffect(() => {
     if (!activeRequest?.proof_submitted_at) {
@@ -328,29 +345,74 @@ export default function Exchange({ userId, role }: { userId: string; role: Role 
 
   async function submitProof(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canExchange || !activeRequest || !proofFile) return;
-    setBusy(true);
+    if (!canExchange || !activeRequest || !proofFile || proofUploadLock.current) return;
+    proofUploadLock.current = true;
+    setProofSubmissionBusy(true);
     setError('');
-    const path = `users/${userId}/proofs/${crypto.randomUUID()}`;
-    const { error: uploadError } = await supabase.storage.from('exchange-private')
-      .upload(path, proofFile, { contentType: proofFile.type || undefined, upsert: false });
-    if (uploadError) {
-      setBusy(false);
-      setError(`Could not upload the payment screenshot: ${uploadError.message}`);
-      return;
+    setSuccess('');
+    setProofUploadProgress(0);
+    setProofUploadStage('Preparing secure upload…');
+
+    try {
+      const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      if (!session?.access_token) throw new Error('Your session has expired. Sign in again to upload a screenshot.');
+
+      const path = `users/${userId}/proofs/${crypto.randomUUID()}`;
+      const uploader = new TusUpload(proofFile, {
+        endpoint: `${import.meta.env.VITE_SUPABASE_URL.replace(/\/+$/, '')}/storage/v1/upload/resumable`,
+        headers: {
+          authorization: `Bearer ${session.access_token}`,
+          apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+        },
+        metadata: {
+          bucketName: 'exchange-private',
+          objectName: path,
+          contentType: proofFile.type || 'application/octet-stream',
+          cacheControl: '3600',
+        },
+        chunkSize: 6 * 1024 * 1024,
+        retryDelays: [0, 3000, 5000, 10000, 20000],
+        uploadDataDuringCreation: true,
+        removeFingerprintOnSuccess: true,
+        onProgress: (sent, total) => {
+          setProofUploadProgress(total ? Math.min(100, Math.floor((sent / total) * 100)) : 0);
+          setProofUploadStage('Uploading screenshot…');
+        },
+      });
+
+      await new Promise<void>((resolve, reject) => {
+        uploader.options.onError = reject;
+        uploader.options.onSuccess = () => resolve();
+        uploader.start();
+      });
+
+      setProofUploadProgress(100);
+      setProofUploadStage('Submitting proof for verification…');
+      const { error: submitError } = await supabase.rpc('submit_exchange_payment_proof', {
+        p_request_id: activeRequest.id,
+        p_proof_path: path,
+      });
+      if (submitError) {
+        throw new Error(`Screenshot uploaded but could not be attached to the request: ${submitError.message}`);
+      }
+
+      setProofFile(null);
+      if (proofFileInput.current) proofFileInput.current.value = '';
+      await loadRequests();
+      setSuccess('Payment screenshot submitted. It is awaiting deposit verification; a screenshot is not on-chain confirmation.');
+    } catch (uploadError) {
+      setError(uploadError instanceof Error
+        ? uploadError.message.startsWith('Screenshot uploaded')
+          ? uploadError.message
+          : `Could not upload the payment screenshot: ${uploadError.message}`
+        : `Could not upload the payment screenshot: ${String(uploadError)}`);
+    } finally {
+      proofUploadLock.current = false;
+      setProofSubmissionBusy(false);
+      setProofUploadProgress(null);
+      setProofUploadStage('');
     }
-    const { error: submitError } = await supabase.rpc('submit_exchange_payment_proof', {
-      p_request_id: activeRequest.id,
-      p_proof_path: path,
-    });
-    setBusy(false);
-    if (submitError) {
-      setError(`Screenshot uploaded but the request could not be updated: ${submitError.message}`);
-      return;
-    }
-    setProofFile(null);
-    setSuccess('Payment screenshot submitted. It is awaiting deposit verification; a screenshot is not on-chain confirmation.');
-    await loadRequests();
   }
 
   async function cancelRequest(request: ExchangeRequest) {
@@ -523,9 +585,36 @@ export default function Exchange({ userId, role }: { userId: string; role: Role 
             </> : <p className="exchange-notice error">Deposit address is not configured. Contact support before transferring USDT.</p>}
             {!activeRequest.proof_path && canExchange && <div className="proof-upload">
               <div className="exchange-step-heading"><span>Step F</span><h3>Upload payment screenshot</h3></div>
-              <form className="exchange-inline-actions" onSubmit={(event) => void submitProof(event)}>
-                <label className="file-picker"><Upload size={17} />{proofFile?.name || 'Choose payment screenshot'}<input type="file" onChange={(event) => setProofFile(event.target.files?.[0] || null)} /></label>
-                <button className="primary" type="submit" disabled={busy || !proofFile}>{busy ? 'Uploading…' : 'Submit payment proof'}</button>
+              <form className="proof-upload-form" onSubmit={(event) => void submitProof(event)}>
+                <label className="proof-file-picker">
+                  <span><ImagePlus size={18} /> Choose Payment Screenshot</span>
+                  <input
+                    ref={proofFileInput}
+                    type="file"
+                    accept="image/*"
+                    aria-label="Choose Payment Screenshot"
+                    disabled={proofSubmissionBusy}
+                    onChange={(event) => {
+                      setError('');
+                      setProofFile(event.currentTarget.files?.[0] || null);
+                    }}
+                  />
+                </label>
+                {proofFile && <div className="proof-selected-file">
+                  {proofPreview && <img src={proofPreview} alt="Selected payment screenshot preview" />}
+                  <div><b>{proofFile.name}</b><small>{(proofFile.size / 1024 / 1024).toFixed(2)} MB</small></div>
+                  {!proofSubmissionBusy && <button className="text-button" type="button" onClick={() => {
+                    setProofFile(null);
+                    if (proofFileInput.current) proofFileInput.current.value = '';
+                  }}>Remove</button>}
+                </div>}
+                {proofUploadProgress !== null && <div className="proof-upload-progress" role="status" aria-live="polite">
+                  <div><span>{proofUploadStage}</span><b>{proofUploadProgress}%</b></div>
+                  <progress max="100" value={proofUploadProgress} aria-label="Screenshot upload progress" />
+                </div>}
+                <button className="primary proof-upload-submit" type="submit" disabled={busy || proofSubmissionBusy || !proofFile}>
+                  <Upload size={16} />{proofSubmissionBusy ? proofUploadStage || 'Uploading…' : 'Upload Screenshot'}
+                </button>
               </form>
               <p className="exchange-safety-note">A screenshot alone is not proof of an on-chain deposit. Your request remains pending until an administrator verifies the transaction using a reliable source.</p>
             </div>}
